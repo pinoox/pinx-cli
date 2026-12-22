@@ -3,8 +3,10 @@
 declare(strict_types=1);
 
 use Pinoox\PinxCli\Command\WorkspaceDepsCommand;
+use Pinoox\PinxCli\Command\WorkspaceDevCommand;
 use Pinoox\PinxCli\Command\WorkspaceListCommand;
 use Pinoox\PinxCli\Command\WorkspaceRunCommand;
+use Pinoox\PinxCli\Command\WorkspaceSyncCommand;
 use Pinoox\PinxCli\Support\PlatformContext;
 use Pinoox\PinxCli\Support\WorkspaceContext;
 use Symfony\Component\Console\Command\Command;
@@ -141,6 +143,58 @@ PHP);
     ws_assert(PlatformContext::isPinxLocalCommand(['ws:list']), 'ws:list must remain local');
     ws_assert(PlatformContext::isPinxLocalCommand(['workspace:deps']), 'workspace:deps must remain local');
     ws_assert(PlatformContext::isPinxLocalCommand(['ws:run', 'test']), 'ws:run must remain local');
+    ws_assert(PlatformContext::isPinxLocalCommand(['ws:sync']), 'ws:sync must remain local');
+    ws_assert(PlatformContext::isPinxLocalCommand(['ws:dev']), 'ws:dev must remain local');
+
+    // Rich pinx.workspace.json with routes, ports, shared_env & ws:dev --dry-run
+    file_put_contents($tmp . '/com_alpha/app.php', <<<'PHP'
+<?php
+return [
+    'package' => 'com_alpha',
+    'name' => 'Alpha',
+    'version-code' => 2,
+    'theme' => 'default',
+    'frontend' => ['stack' => 'vue'],
+];
+PHP);
+    file_put_contents($tmp . '/pinx.workspace.json', json_encode([
+        'name' => 'demo-ws',
+        'mode' => 'gateway',
+        'host' => '127.0.0.1',
+        'port' => 8000,
+        'shared_env' => ['APP_ENV' => 'development', 'DB_CONNECTION' => 'devdb'],
+        'apps' => [
+            'com_alpha' => ['path' => 'com_alpha', 'route' => '/alpha', 'port' => 8001, 'vite_port' => 5171],
+            'com_beta' => ['path' => 'com_beta', 'route' => '/beta', 'port' => 8002],
+            'com_gamma' => ['path' => 'com_gamma', 'route' => '/', 'port' => 8003],
+        ],
+    ], JSON_PRETTY_PRINT));
+
+    $wsManifest = WorkspaceContext::fromDirectory($tmp);
+    ws_assert($wsManifest !== null && $wsManifest->hasManifest === true, 'Manifest workspace should load');
+    ws_assert($wsManifest->name === 'demo-ws', 'Workspace name should load');
+    ws_assert($wsManifest->apps['com_alpha']->route === '/alpha', 'Alpha route should load');
+    ws_assert($wsManifest->apps['com_alpha']->port === 8001, 'Alpha port should load');
+    ws_assert($wsManifest->apps['com_alpha']->vitePort === 5171, 'Alpha vite_port should load');
+    ws_assert($wsManifest->inspectIssues() === [], 'Rich workspace manifest should be healthy');
+
+    $devTester = new CommandTester(new WorkspaceDevCommand());
+    ws_assert($devTester->execute(['--path' => $tmp, '--dry-run' => true]) === Command::SUCCESS, 'ws:dev gateway dry-run should succeed');
+    ws_assert(str_contains($devTester->getDisplay(), 'http://127.0.0.1:8000/alpha'), 'Gateway URL should appear in output');
+
+    ws_assert($devTester->execute(['--path' => $tmp, '--mode' => 'ports', '--apps' => 'com_alpha,com_beta', '--dry-run' => true]) === Command::SUCCESS, 'ws:dev ports dry-run should succeed');
+    ws_assert(str_contains($devTester->getDisplay(), 'http://127.0.0.1:8001/'), 'Alpha port URL should appear');
+    ws_assert(str_contains($devTester->getDisplay(), 'http://127.0.0.1:8002/'), 'Beta port URL should appear');
+
+    // Sync workspace and check sibling apps.config.php + app-router.config.php
+    $syncTester = new CommandTester(new WorkspaceSyncCommand());
+    ws_assert($syncTester->execute(['--path' => $tmp]) === Command::SUCCESS, 'ws:sync should succeed');
+    ws_assert(is_file($tmp . '/com_beta/index.php'), 'ws:sync should scaffold index.php');
+    ws_assert(is_file($tmp . '/com_beta/platform/apps.config.php'), 'ws:sync should write platform/apps.config.php');
+    $betaAppsCfg = file_get_contents($tmp . '/com_beta/platform/apps.config.php');
+    ws_assert(is_string($betaAppsCfg) && str_contains($betaAppsCfg, "'com_alpha'"), 'com_beta should link sibling com_alpha');
+    $betaRouterCfg = file_get_contents($tmp . '/com_beta/platform/app-router.config.php');
+    ws_assert(is_string($betaRouterCfg) && str_contains($betaRouterCfg, "'/alpha' => 'com_alpha'"), 'com_beta router should expose sibling /alpha route');
 } finally {
     ws_rmdir($tmp);
 }

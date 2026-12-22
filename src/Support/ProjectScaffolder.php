@@ -278,6 +278,7 @@ final class ProjectScaffolder
             'platform/apps.config.php',
             'platform/domain.config.php',
             'platform/launcher/bootstrap.php',
+            'platform/launcher/core-path.php',
             'platform/launcher/server.php',
             'platform/pinoox.config.php',
         ];

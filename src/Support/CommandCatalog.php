@@ -131,6 +131,8 @@ final class CommandCatalog
             'workspace:list' => 'workspace',
             'workspace:deps' => 'workspace',
             'workspace:run' => 'workspace',
+            'workspace:sync' => 'workspace',
+            'workspace:dev' => 'workspace',
 
             'serve' => 'develop',
             'dev' => 'develop',
@@ -332,6 +334,8 @@ final class CommandCatalog
             'workspace:list' => ['ws:list', 'ws:ls'],
             'workspace:deps' => ['ws:deps'],
             'workspace:run' => ['ws:run'],
+            'workspace:sync' => ['ws:sync'],
+            'workspace:dev' => ['ws:dev'],
 
             // Database — migrate:run is canonical; migrate is the shorthand
             'migrate:run' => ['migrate'],

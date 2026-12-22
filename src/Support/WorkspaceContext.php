@@ -16,17 +16,29 @@ final class WorkspaceContext
 
     public const MODE_PLATFORM = 'platform';
 
+    public const DEV_MODE_GATEWAY = 'gateway';
+
+    public const DEV_MODE_PORTS = 'ports';
+
     /** @var list<string> */
     private const RESERVED_TRANSPORTS = ['local', 'platform', 'host'];
 
     /**
      * @param array<string, WorkspaceApp> $apps keyed by package name
+     * @param array<string, string> $sharedEnv
      */
     public function __construct(
         public readonly string $root,
         public readonly string $mode,
         public readonly array $apps,
         public readonly ?PlatformContext $platform = null,
+        public readonly ?string $name = null,
+        public readonly string $devMode = self::DEV_MODE_GATEWAY,
+        public readonly string $host = '127.0.0.1',
+        public readonly int $port = 8000,
+        public readonly ?string $domain = null,
+        public readonly array $sharedEnv = [],
+        public readonly bool $hasManifest = false,
     ) {
     }
 
@@ -66,14 +78,44 @@ final class WorkspaceContext
         // 1. Explicit pinx.workspace.json
         $manifestFile = $dir . '/pinx.workspace.json';
         if (is_file($manifestFile)) {
-            $apps = self::loadFromWorkspaceManifest($dir, $manifestFile);
+            $manifest = self::readWorkspaceManifest($manifestFile);
+            $apps = self::loadFromWorkspaceManifest($dir, $manifest);
             $platform = self::detectPlatformAt($dir);
+
+            $devMode = strtolower(trim((string) ($manifest['mode'] ?? self::DEV_MODE_GATEWAY)));
+            if (!in_array($devMode, [self::DEV_MODE_GATEWAY, self::DEV_MODE_PORTS], true)) {
+                $devMode = self::DEV_MODE_GATEWAY;
+            }
+
+            $sharedEnv = [];
+            if (isset($manifest['shared_env']) && is_array($manifest['shared_env'])) {
+                foreach ($manifest['shared_env'] as $k => $v) {
+                    if (is_string($k) && trim($k) !== '' && (is_string($v) || is_numeric($v) || is_bool($v))) {
+                        $sharedEnv[trim($k)] = is_bool($v) ? ($v ? 'true' : 'false') : (string) $v;
+                    }
+                }
+            }
 
             return new self(
                 root: $dir,
                 mode: $platform !== null ? self::MODE_PLATFORM : self::MODE_WORKSPACE,
                 apps: $apps,
                 platform: $platform,
+                name: is_string($manifest['name'] ?? null) && trim($manifest['name']) !== ''
+                    ? trim($manifest['name'])
+                    : basename($dir),
+                devMode: $devMode,
+                host: is_string($manifest['host'] ?? null) && trim($manifest['host']) !== ''
+                    ? trim($manifest['host'])
+                    : '127.0.0.1',
+                port: is_numeric($manifest['port'] ?? null) && (int) $manifest['port'] > 0
+                    ? (int) $manifest['port']
+                    : 8000,
+                domain: is_string($manifest['domain'] ?? null) && trim($manifest['domain']) !== ''
+                    ? trim($manifest['domain'])
+                    : null,
+                sharedEnv: $sharedEnv,
+                hasManifest: true,
             );
         }
 
@@ -87,6 +129,7 @@ final class WorkspaceContext
                 mode: self::MODE_PLATFORM,
                 apps: $apps,
                 platform: $platform,
+                name: basename($dir),
             );
         }
 
@@ -99,11 +142,221 @@ final class WorkspaceContext
                     mode: self::MODE_WORKSPACE,
                     apps: $apps,
                     platform: null,
+                    name: basename($dir),
                 );
             }
         }
 
         return null;
+    }
+
+    public function runtimeHostDir(): string
+    {
+        return $this->root . '/.pinx-workspace';
+    }
+
+    public function sharedDevDbPath(): string
+    {
+        return $this->runtimeHostDir() . '/storage/devdb';
+    }
+
+    /**
+     * Find the first app directory that has vendor/autoload.php installed.
+     */
+    public function findVendorHostApp(): ?WorkspaceApp
+    {
+        foreach ($this->apps as $app) {
+            if (is_file($app->path . '/vendor/autoload.php')) {
+                return $app;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Resolve effective standalone port for an app in `--mode=ports`.
+     */
+    public function portForApp(WorkspaceApp $app, int $index = 0): int
+    {
+        if ($app->port !== null && $app->port > 0) {
+            return $app->port;
+        }
+
+        return $this->port + 1 + $index;
+    }
+
+    /**
+     * Generate/refresh the lightweight `.pinx-workspace/` gateway host directory
+     * so `pinx ws:dev --mode=gateway` serves all workspace apps on one origin.
+     *
+     * @param list<string>|null $routePackages optional subset of apps to mount (defaults to all)
+     */
+    public function syncRuntimeHost(?array $routePackages = null): string
+    {
+        $vendorApp = $this->findVendorHostApp();
+        if ($vendorApp === null) {
+            throw new \RuntimeException(
+                'No workspace app has Composer dependencies installed (vendor/autoload.php). '
+                . 'Run `composer install` in at least one app or `pinx ws:sync` first.',
+            );
+        }
+
+        $hostDir = $this->runtimeHostDir();
+        foreach ([
+            $hostDir,
+            $hostDir . '/vendor',
+            $hostDir . '/platform',
+            $hostDir . '/platform/launcher',
+            $hostDir . '/storage',
+            $hostDir . '/storage/local',
+            $hostDir . '/storage/public',
+            $hostDir . '/storage/tmp',
+            $hostDir . '/storage/database',
+            $hostDir . '/storage/logs',
+            $hostDir . '/storage/sessions',
+            $hostDir . '/storage/devdb',
+            $hostDir . '/pinker',
+        ] as $dir) {
+            if (!is_dir($dir)) {
+                mkdir($dir, 0777, true);
+            }
+        }
+
+        // Proxy vendor/autoload.php from the first app with vendor installed (zero duplication)
+        $vendorAppRel = basename($vendorApp->path);
+        $autoloadProxy = <<<PHP
+<?php
+
+return require dirname(__DIR__, 2) . '/{$vendorAppRel}/vendor/autoload.php';
+
+PHP;
+        file_put_contents($hostDir . '/vendor/autoload.php', $autoloadProxy);
+
+        // Resolve core path via the vendor app
+        $corePath = CorePath::resolve($vendorApp->path);
+
+        // Launcher files
+        $corePathHelper = <<<PHP
+<?php
+
+if (!function_exists('pinoox_resolve_configured_core_path')) {
+    function pinoox_resolve_configured_core_path(string \$projectRoot): string
+    {
+        \$envCore = getenv('PINOOX_CORE_PATH');
+        if (is_string(\$envCore) && trim(\$envCore) !== '') {
+            return rtrim(str_replace('\\\\', '/', trim(\$envCore)), '/');
+        }
+
+        return '{$corePath}';
+    }
+}
+
+PHP;
+        file_put_contents($hostDir . '/platform/launcher/core-path.php', $corePathHelper);
+
+        $bootstrap = <<<'PHP'
+<?php
+
+$projectRoot = rtrim(str_replace('\\', '/', dirname(__DIR__, 2)), '/');
+defined('PINOOX_BASE_PATH') || define('PINOOX_BASE_PATH', $projectRoot);
+
+require_once __DIR__ . '/core-path.php';
+$corePath = pinoox_resolve_configured_core_path($projectRoot);
+
+require_once rtrim($corePath, '/\\') . '/launcher/bootstrap.php';
+
+PHP;
+        file_put_contents($hostDir . '/platform/launcher/bootstrap.php', $bootstrap);
+
+        // Copy server.php from template or vendor app
+        $serverSource = $vendorApp->path . '/platform/launcher/server.php';
+        if (is_file($serverSource)) {
+            copy($serverSource, $hostDir . '/platform/launcher/server.php');
+        } elseif (TemplatePath::hasLocal() && is_file(TemplatePath::skeletonDir() . '/platform/launcher/server.php')) {
+            copy(TemplatePath::skeletonDir() . '/platform/launcher/server.php', $hostDir . '/platform/launcher/server.php');
+        }
+
+        file_put_contents($hostDir . '/index.php', "<?php\n\ninclude_once __DIR__ . '/platform/launcher/bootstrap.php';\n");
+        file_put_contents($hostDir . '/platform/pinoox.config.php', "<?php\n\nreturn [\n    'version_code' => 0,\n    'version_name' => 'workspace',\n];\n");
+        file_put_contents($hostDir . '/platform/domain.config.php', "<?php\n\nreturn [\n    'default' => env('PINOOX_DOMAIN', null),\n    'hosts' => [],\n];\n");
+
+        // platform/apps.config.php — all workspace apps
+        $pkgLines = [];
+        foreach ($this->apps as $pkg => $app) {
+            $rel = $this->relativePathFromRoot($app->path);
+            $pkgLines[] = sprintf("        '%s' => dirname(__DIR__, 2) . '/%s',", addslashes($pkg), addslashes($rel));
+        }
+        $appsConfig = "<?php\n\nreturn [\n    'packages' => [\n" . implode("\n", $pkgLines) . "\n    ],\n];\n";
+        file_put_contents($hostDir . '/platform/apps.config.php', $appsConfig);
+
+        // platform/app-router.config.php — longest prefix first, '/' last
+        $selectedPackages = $routePackages ?? array_keys($this->apps);
+        $routes = [];
+        foreach ($selectedPackages as $pkg) {
+            $app = $this->apps[$pkg] ?? null;
+            if ($app === null) {
+                continue;
+            }
+            $routes[$app->defaultRoute()] = $pkg;
+        }
+
+        // Also ensure root '/' exists if another workspace app owns '/'
+        if (!isset($routes['/'])) {
+            foreach ($this->apps as $pkg => $app) {
+                if ($app->defaultRoute() === '/') {
+                    $routes['/'] = $pkg;
+                    break;
+                }
+            }
+        }
+
+        uksort($routes, static function (string $a, string $b): int {
+            if ($a === '/') {
+                return 1;
+            }
+            if ($b === '/') {
+                return -1;
+            }
+
+            return strlen($b) <=> strlen($a) ?: strcmp($a, $b);
+        });
+
+        $routeLines = [];
+        foreach ($routes as $route => $pkg) {
+            $routeLines[] = sprintf("    '%s' => '%s',", addslashes($route), addslashes($pkg));
+        }
+        $routerConfig = "<?php\n\nreturn [\n" . implode("\n", $routeLines) . "\n];\n";
+        file_put_contents($hostDir . '/platform/app-router.config.php', $routerConfig);
+
+        // Shared .env for gateway host
+        $envMap = array_merge([
+            'APP_ENV' => 'development',
+            'DB_CONNECTION' => 'devdb',
+            'PINOOX_CORE_PATH' => $corePath,
+            'PINOOX_PROJECT_CONFIG_PATH' => 'platform',
+            'PINOOX_PROJECT_REGISTRY_PATH' => 'platform/apps.config.php',
+        ], $this->sharedEnv);
+
+        if (($envMap['DB_CONNECTION'] ?? '') === 'devdb' && empty($envMap['DEVDB_PATH'])) {
+            $envMap['DEVDB_PATH'] = $this->sharedDevDbPath();
+        }
+
+        $envLines = [];
+        foreach ($envMap as $k => $v) {
+            $envLines[] = $k . '=' . $v;
+        }
+        file_put_contents($hostDir . '/.env', implode(PHP_EOL, $envLines) . PHP_EOL);
+
+        // Minimal composer.json marker so pincore recognizes host root cleanly
+        if (!is_file($hostDir . '/composer.json')) {
+            file_put_contents($hostDir . '/composer.json', json_encode([
+                'name' => 'pinoox/workspace-runtime',
+                'private' => true,
+            ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . PHP_EOL);
+        }
+
+        return $hostDir;
     }
 
     /**
@@ -248,7 +501,7 @@ final class WorkspaceContext
     }
 
     /**
-     * Collect dependency, version, transport, and cycle issues across selected apps.
+     * Collect dependency, version, transport, route/port conflict, and cycle issues.
      *
      * @param list<string>|null $packages
      * @return list<string>
@@ -263,10 +516,30 @@ final class WorkspaceContext
             $issues[] = 'Circular app dependency detected: ' . implode(', ', $topo['cycle']);
         }
 
+        $seenRoutes = [];
+        $seenPorts = [];
+
         foreach ($packages as $package) {
             $app = $this->apps[$package] ?? null;
             if ($app === null) {
                 continue;
+            }
+
+            if ($app->route !== null && $app->route !== '') {
+                $r = $app->defaultRoute();
+                if (isset($seenRoutes[$r])) {
+                    $issues[] = sprintf('Duplicate route "%s" assigned to %s and %s', $r, $seenRoutes[$r], $package);
+                } else {
+                    $seenRoutes[$r] = $package;
+                }
+            }
+
+            if ($app->port !== null && $app->port > 0) {
+                if (isset($seenPorts[$app->port])) {
+                    $issues[] = sprintf('Duplicate port %d assigned to %s and %s', $app->port, $seenPorts[$app->port], $package);
+                } else {
+                    $seenPorts[$app->port] = $package;
+                }
             }
 
             foreach ($app->depends as $rule) {
@@ -305,18 +578,33 @@ final class WorkspaceContext
         return $issues;
     }
 
+    public function relativePathFromRoot(string $absolutePath): string
+    {
+        $normalized = ProjectRoot::normalize($absolutePath);
+        $prefix = $this->root . '/';
+
+        return str_starts_with($normalized, $prefix)
+            ? substr($normalized, strlen($prefix))
+            : basename($normalized);
+    }
+
     /**
-     * @return array<string, WorkspaceApp>
+     * @return array<string, mixed>
      */
-    private static function loadFromWorkspaceManifest(string $root, string $manifestFile): array
+    private static function readWorkspaceManifest(string $manifestFile): array
     {
         $raw = @file_get_contents($manifestFile);
         $decoded = is_string($raw) ? json_decode($raw, true) : null;
 
-        if (!is_array($decoded)) {
-            return self::scanAppsDirectory($root);
-        }
+        return is_array($decoded) ? $decoded : [];
+    }
 
+    /**
+     * @param array<string, mixed> $decoded
+     * @return array<string, WorkspaceApp>
+     */
+    private static function loadFromWorkspaceManifest(string $root, array $decoded): array
+    {
         $entries = $decoded['apps'] ?? $decoded['packages'] ?? null;
         if (!is_array($entries) || $entries === []) {
             return is_dir($root . '/apps')
@@ -325,16 +613,36 @@ final class WorkspaceContext
         }
 
         $apps = [];
-        foreach ($entries as $entry) {
-            if (!is_string($entry) || trim($entry) === '') {
-                continue;
+
+        if (array_is_list($entries)) {
+            foreach ($entries as $entry) {
+                if (!is_string($entry) || trim($entry) === '') {
+                    continue;
+                }
+
+                $pattern = $root . '/' . ltrim(str_replace('\\', '/', trim($entry)), '/');
+                $matched = strpbrk($pattern, '*?[') !== false ? (glob($pattern, GLOB_ONLYDIR) ?: []) : [$pattern];
+
+                foreach ($matched as $appDir) {
+                    $app = self::loadApp($appDir);
+                    if ($app !== null) {
+                        $apps[$app->package] = $app;
+                    }
+                }
             }
+        } else {
+            foreach ($entries as $key => $meta) {
+                if (!is_string($key) || trim($key) === '') {
+                    continue;
+                }
 
-            $pattern = $root . '/' . ltrim(str_replace('\\', '/', trim($entry)), '/');
-            $matched = strpbrk($pattern, '*?[') !== false ? (glob($pattern, GLOB_ONLYDIR) ?: []) : [$pattern];
+                $relPath = is_string($meta)
+                    ? trim($meta)
+                    : (is_array($meta) && is_string($meta['path'] ?? null) ? trim($meta['path']) : trim($key));
+                $appDir = $root . '/' . ltrim(str_replace('\\', '/', $relPath), '/');
 
-            foreach ($matched as $appDir) {
-                $app = self::loadApp($appDir);
+                $overrides = is_array($meta) ? $meta : [];
+                $app = self::loadApp($appDir, $overrides);
                 if ($app !== null) {
                     $apps[$app->package] = $app;
                 }
@@ -378,7 +686,10 @@ final class WorkspaceContext
         return $apps;
     }
 
-    private static function loadApp(string $appDir): ?WorkspaceApp
+    /**
+     * @param array<string, mixed> $overrides
+     */
+    private static function loadApp(string $appDir, array $overrides = []): ?WorkspaceApp
     {
         $appDir = ProjectRoot::normalize($appDir);
         $manifest = $appDir . '/app.php';
@@ -418,6 +729,19 @@ final class WorkspaceContext
             : null;
         $hasThemePackageJson = $theme !== null && is_file($appDir . '/theme/' . $theme . '/package.json');
 
+        $route = is_string($overrides['route'] ?? null) && trim($overrides['route']) !== ''
+            ? trim($overrides['route'])
+            : null;
+        $port = is_numeric($overrides['port'] ?? null) && (int) $overrides['port'] > 0
+            ? (int) $overrides['port']
+            : null;
+        $vitePort = is_numeric($overrides['vite_port'] ?? null) && (int) $overrides['vite_port'] > 0
+            ? (int) $overrides['vite_port']
+            : null;
+        $domain = is_string($overrides['domain'] ?? null) && trim($overrides['domain']) !== ''
+            ? trim($overrides['domain'])
+            : null;
+
         return new WorkspaceApp(
             package: $package,
             path: $appDir,
@@ -434,6 +758,10 @@ final class WorkspaceContext
             hasTests: is_dir($appDir . '/tests'),
             hasMigrations: is_dir($appDir . '/database/migrations'),
             hasThemePackageJson: $hasThemePackageJson,
+            route: $route,
+            port: $port,
+            vitePort: $vitePort,
+            domain: $domain,
         );
     }
 

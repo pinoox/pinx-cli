@@ -115,8 +115,10 @@ use Pinoox\PinxCli\Command\UserStatusCommand;
 use Pinoox\PinxCli\Command\UserUpdateCommand;
 use Pinoox\PinxCli\Command\VersionCommand;
 use Pinoox\PinxCli\Command\WorkspaceDepsCommand;
+use Pinoox\PinxCli\Command\WorkspaceDevCommand;
 use Pinoox\PinxCli\Command\WorkspaceListCommand;
 use Pinoox\PinxCli\Command\WorkspaceRunCommand;
+use Pinoox\PinxCli\Command\WorkspaceSyncCommand;
 use Pinoox\PinxCli\Support\CommandCatalog;
 use Pinoox\PinxCli\Support\PinxVersion;
 use Symfony\Component\Console\Application;
@@ -144,6 +146,8 @@ final class ConsoleApplication extends Application
             new WorkspaceListCommand(),
             new WorkspaceDepsCommand(),
             new WorkspaceRunCommand(),
+            new WorkspaceSyncCommand(),
+            new WorkspaceDevCommand(),
 
             // Development
             new ServeCommand(),

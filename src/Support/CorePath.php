@@ -14,7 +14,9 @@ final class CorePath
             $projectRoot . '/launcher/core-path.php',
         ] as $candidate) {
             if (is_file($candidate)) {
-                require_once $candidate;
+                if (!function_exists('pinoox_resolve_configured_core_path')) {
+                    require_once $candidate;
+                }
 
                 return rtrim(pinoox_resolve_configured_core_path($projectRoot), '/');
             }

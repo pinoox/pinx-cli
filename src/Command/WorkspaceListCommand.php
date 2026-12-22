@@ -49,8 +49,14 @@ HELP);
 
         if ((bool) $input->getOption('json')) {
             $output->writeln((string) json_encode([
+                'name' => $workspace->name,
                 'root' => $workspace->root,
                 'mode' => $workspace->mode,
+                'dev_mode' => $workspace->devMode,
+                'host' => $workspace->host,
+                'port' => $workspace->port,
+                'domain' => $workspace->domain,
+                'has_manifest' => $workspace->hasManifest,
                 'count' => count($workspace->apps),
                 'apps' => array_values(array_map(
                     static fn ($app): array => $app->toArray(),
@@ -63,6 +69,14 @@ HELP);
 
         $io->title(sprintf('Pinoox %s (%d apps)', ucfirst($workspace->mode), count($workspace->apps)));
         $io->writeln('Root: ' . $workspace->root);
+        if ($workspace->hasManifest) {
+            $io->writeln(sprintf(
+                'Config: pinx.workspace.json (mode: %s, gateway: http://%s:%d)',
+                $workspace->devMode,
+                $workspace->domain ?: $workspace->host,
+                $workspace->port,
+            ));
+        }
         $io->newLine();
 
         $rows = [];
@@ -82,6 +96,8 @@ HELP);
 
             $rows[] = [
                 $app->package,
+                $app->route ?? '-',
+                $app->port !== null ? (string) $app->port : '-',
                 $app->version,
                 $frontend,
                 $deps !== [] ? implode(', ', $deps) : '-',
@@ -91,7 +107,7 @@ HELP);
             ];
         }
 
-        $io->table(['Package', 'Version', 'Frontend', 'Depends', 'Transport', 'Tests', 'Migrations'], $rows);
+        $io->table(['Package', 'Route', 'Port', 'Version', 'Frontend', 'Depends', 'Transport', 'Tests', 'Migrations'], $rows);
 
         return Command::SUCCESS;
     }

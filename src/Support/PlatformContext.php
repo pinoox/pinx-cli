@@ -89,10 +89,14 @@ final class PlatformContext
             'workspace:list',
             'workspace:deps',
             'workspace:run',
+            'workspace:sync',
+            'workspace:dev',
             'ws:list',
             'ws:ls',
             'ws:deps',
             'ws:run',
+            'ws:sync',
+            'ws:dev',
         ], true);
     }
 
