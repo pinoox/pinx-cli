@@ -30,6 +30,8 @@ final class TestCommand extends Command
             ->addOption('group', 'g', InputOption::VALUE_REQUIRED, 'Run tests in a @group')
             ->addOption('exclude-group', null, InputOption::VALUE_REQUIRED, 'Skip tests in a @group')
             ->addOption('coverage', 'c', InputOption::VALUE_NONE, 'Generate code coverage report')
+            ->addOption('apps', null, InputOption::VALUE_REQUIRED, 'Comma-separated list of app packages to test')
+            ->addOption('apps-only', null, InputOption::VALUE_NONE, 'Run only app tests when testing multiple apps')
             ->setHelp('Examples: pinx test | pinx test --feature | pinx test --filter=Product');
     }
 
@@ -42,8 +44,11 @@ final class TestCommand extends Command
             return Command::FAILURE;
         }
 
+        $appsOption = trim((string) ($input->getOption('apps') ?? ''));
+        $baseArgs = $appsOption !== '' ? ['test'] : ['test', $context->package];
+
         $args = array_merge(
-            ['test', $context->package],
+            $baseArgs,
             $this->forwardOptions($input, [
                 'filter',
                 'unit',
@@ -51,6 +56,8 @@ final class TestCommand extends Command
                 'group',
                 'exclude-group',
                 'coverage',
+                'apps',
+                'apps-only',
             ]),
         );
 

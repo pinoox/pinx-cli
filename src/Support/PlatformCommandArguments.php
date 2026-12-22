@@ -13,12 +13,27 @@ final class PlatformCommandArguments
      * @var array<string, list<string>>
      */
     private const COMMANDS = [
+        'dr' => ['doctor'],
+        'migrate:run' => ['migrate'],
+        'migrate:st' => ['migrate:status'],
+        'migrate:rb' => ['migrate:rollback'],
+        'migrate:cr' => ['migrate:create'],
+        'migrate:pl' => ['migrate', 'platform'],
+        'migrate:rs' => ['migrate:reset'],
+        'migrate:dp' => ['migrate:drop'],
+        'migrate:fr' => ['migrate:fresh'],
         'deps:status' => ['deps', 'status'],
         'deps:st' => ['deps', 'status'],
         'deps:install' => ['deps', 'install'],
         'deps:i' => ['deps', 'install'],
         'deps:update' => ['deps', 'update'],
         'deps:up' => ['deps', 'update'],
+        'fe:inf' => ['fe', 'info'],
+        'fe:i' => ['fe:install'],
+        'fe:b' => ['fe:build'],
+        'fe:d' => ['dev'],
+        'fe:dev:apps' => ['fe', 'dev:apps'],
+        'fe:dev-apps' => ['fe', 'dev:apps'],
         'logs' => ['pinroll:logs'],
         'pinroll:log' => ['pinroll:logs'],
     ];

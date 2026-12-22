@@ -35,6 +35,13 @@ $cases = [
     [['logs'], ['pinroll:logs']],
     [['logs', 'production', '--json'], ['pinroll:logs', 'production', '--json']],
     [['pinroll:log', '--local'], ['pinroll:logs', '--local']],
+    [['migrate:run', '--all'], ['migrate', '--all']],
+    [['migrate:st', 'all'], ['migrate:status', 'all']],
+    [['migrate:rb', 'com_shop'], ['migrate:rollback', 'com_shop']],
+    [['fe:b', '--all'], ['fe:build', '--all']],
+    [['fe:i', '--all'], ['fe:install', '--all']],
+    [['fe:dev:apps', '--all'], ['fe', 'dev:apps', '--all']],
+    [['dr', 'com_shop'], ['doctor', 'com_shop']],
 ];
 
 foreach ($cases as [$input, $expected]) {

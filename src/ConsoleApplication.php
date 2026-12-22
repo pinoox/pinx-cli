@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Pinoox\PinxCli;
 
 use Pinoox\PinxCli\Command\ApiDocsCommand;
+use Pinoox\PinxCli\Command\AppDepsCommand;
 use Pinoox\PinxCli\Command\BuildCommand;
 use Pinoox\PinxCli\Command\DbCreateCommand;
 use Pinoox\PinxCli\Command\DbListCommand;
@@ -113,6 +114,9 @@ use Pinoox\PinxCli\Command\UserShowCommand;
 use Pinoox\PinxCli\Command\UserStatusCommand;
 use Pinoox\PinxCli\Command\UserUpdateCommand;
 use Pinoox\PinxCli\Command\VersionCommand;
+use Pinoox\PinxCli\Command\WorkspaceDepsCommand;
+use Pinoox\PinxCli\Command\WorkspaceListCommand;
+use Pinoox\PinxCli\Command\WorkspaceRunCommand;
 use Pinoox\PinxCli\Support\CommandCatalog;
 use Pinoox\PinxCli\Support\PinxVersion;
 use Symfony\Component\Console\Application;
@@ -134,6 +138,12 @@ final class ConsoleApplication extends Application
             new SetupCommand(),
             new DoctorCommand(),
             new InfoCommand(),
+            new AppDepsCommand(),
+
+            // Workspace
+            new WorkspaceListCommand(),
+            new WorkspaceDepsCommand(),
+            new WorkspaceRunCommand(),
 
             // Development
             new ServeCommand(),

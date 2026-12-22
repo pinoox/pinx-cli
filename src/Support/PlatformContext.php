@@ -84,7 +84,16 @@ final class PlatformContext
 
         $first = strtolower(ltrim((string) $argvArgs[0], '-'));
 
-        return in_array($first, ['new'], true);
+        return in_array($first, [
+            'new',
+            'workspace:list',
+            'workspace:deps',
+            'workspace:run',
+            'ws:list',
+            'ws:ls',
+            'ws:deps',
+            'ws:run',
+        ], true);
     }
 
     private static function isPlatformRoot(string $dir): bool

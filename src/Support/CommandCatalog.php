@@ -21,6 +21,11 @@ final class CommandCatalog
                 'description' => 'Scaffold and inspect the single-app project',
             ],
             [
+                'key' => 'workspace',
+                'label' => 'Workspace',
+                'description' => 'Inspect and run commands across multi-app workspaces',
+            ],
+            [
                 'key' => 'develop',
                 'label' => 'Development',
                 'description' => 'Local server and day-to-day workflow',
@@ -121,6 +126,11 @@ final class CommandCatalog
             'setup' => 'project',
             'doctor' => 'project',
             'info' => 'project',
+            'app:deps' => 'project',
+
+            'workspace:list' => 'workspace',
+            'workspace:deps' => 'workspace',
+            'workspace:run' => 'workspace',
 
             'serve' => 'develop',
             'dev' => 'develop',
@@ -317,6 +327,11 @@ final class CommandCatalog
             // Project
             'doctor' => ['dr'],
             'info' => ['inf'],
+
+            // Workspace
+            'workspace:list' => ['ws:list', 'ws:ls'],
+            'workspace:deps' => ['ws:deps'],
+            'workspace:run' => ['ws:run'],
 
             // Database — migrate:run is canonical; migrate is the shorthand
             'migrate:run' => ['migrate'],

@@ -75,6 +75,7 @@ final class FeForwardOptions
             ['fix-vite', null, InputOption::VALUE_NONE, 'Auto-wire vite.config.js with @pinooxhq/vite-plugin'],
             ['env-file', null, InputOption::VALUE_REQUIRED, 'Theme env file for dev auto-setup'],
             ['apps', null, InputOption::VALUE_REQUIRED, 'Comma-separated packages for dev:apps'],
+            ['all', null, InputOption::VALUE_NONE, 'Target all apps with frontend themes'],
             ['share', null, InputOption::VALUE_NONE, 'Expose the server via a public tunnel (Cloudflare, Pinggy, ngrok, …)'],
             ['share-provider', null, InputOption::VALUE_OPTIONAL, 'Tunnel provider: auto, pinggy, serveo, cloudflare, localhostrun, bore, tunnelmole, ngrok, localtunnel'],
             ['share-password', null, InputOption::VALUE_OPTIONAL, 'Protect the share URL with a password'],
@@ -124,7 +125,7 @@ final class FeForwardOptions
      */
     public static function devAppsForwardNames(): array
     {
-        return [...self::devForwardNames(), 'apps'];
+        return [...self::devForwardNames(), 'apps', 'all'];
     }
 
     /**
