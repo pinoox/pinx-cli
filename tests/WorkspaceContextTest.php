@@ -176,11 +176,22 @@ PHP);
     ws_assert($wsManifest->apps['com_alpha']->route === '/alpha', 'Alpha route should load');
     ws_assert($wsManifest->apps['com_alpha']->port === 8001, 'Alpha port should load');
     ws_assert($wsManifest->apps['com_alpha']->vitePort === 5171, 'Alpha vite_port should load');
+    ws_assert($wsManifest->apps['com_alpha']->shortName() === 'alpha', 'Alpha shortName should be alpha');
+    ws_assert($wsManifest->apps['com_alpha']->hasThemeNodeModules() === false, 'Alpha node_modules should be missing initially');
     ws_assert($wsManifest->inspectIssues() === [], 'Rich workspace manifest should be healthy');
 
     $devTester = new CommandTester(new WorkspaceDevCommand());
     ws_assert($devTester->execute(['--path' => $tmp, '--dry-run' => true]) === Command::SUCCESS, 'ws:dev gateway dry-run should succeed');
     ws_assert(str_contains($devTester->getDisplay(), 'http://127.0.0.1:8000/alpha'), 'Gateway URL should appear in output');
+    ws_assert(str_contains($devTester->getDisplay(), 'missing node_modules'), 'Dry-run should indicate missing node_modules');
+
+    // Without --install and without --dry-run, missing node_modules should fail fast with clear guidance
+    ws_assert($devTester->execute(['--path' => $tmp]) === Command::FAILURE, 'ws:dev should fail fast when node_modules is missing');
+    ws_assert(str_contains($devTester->getDisplay(), '--install'), 'Failure guidance should suggest --install');
+
+    // Create node_modules and verify hasThemeNodeModules flips to true
+    mkdir($tmp . '/com_alpha/theme/default/node_modules', 0777, true);
+    ws_assert($wsManifest->apps['com_alpha']->hasThemeNodeModules() === true, 'Alpha node_modules should be detected once installed');
 
     ws_assert($devTester->execute(['--path' => $tmp, '--mode' => 'ports', '--apps' => 'com_alpha,com_beta', '--dry-run' => true]) === Command::SUCCESS, 'ws:dev ports dry-run should succeed');
     ws_assert(str_contains($devTester->getDisplay(), 'http://127.0.0.1:8001/'), 'Alpha port URL should appear');

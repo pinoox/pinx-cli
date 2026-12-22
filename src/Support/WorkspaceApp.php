@@ -45,6 +45,41 @@ final class WorkspaceApp
         return is_dir($path) ? $path : null;
     }
 
+    public function hasThemeNodeModules(): bool
+    {
+        $themePath = $this->activeThemePath();
+        if ($themePath === null) {
+            return false;
+        }
+
+        if (is_dir($themePath . '/node_modules')) {
+            return true;
+        }
+
+        // Check enclosing JS workspace root (pnpm-workspace.yaml or workspaces package.json)
+        $current = dirname($themePath);
+        for ($depth = 0; $depth < 6; $depth++) {
+            if (is_dir($current . '/node_modules') && (is_file($current . '/pnpm-workspace.yaml') || is_file($current . '/package.json'))) {
+                return true;
+            }
+
+            $parent = dirname($current);
+            if ($parent === $current || $parent === '' || $parent === '.') {
+                break;
+            }
+            $current = $parent;
+        }
+
+        return false;
+    }
+
+    public function shortName(): string
+    {
+        $parts = array_values(array_filter(explode('_', $this->package)));
+
+        return strtolower((string) (end($parts) ?: $this->package));
+    }
+
     public function defaultRoute(): string
     {
         if ($this->route !== null && $this->route !== '') {
