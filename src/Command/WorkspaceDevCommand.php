@@ -166,6 +166,7 @@ HELP);
             $packages,
             [
                 'Gateway' => '<fg=cyan;options=bold>' . $gatewayOrigin . '</>',
+                'Inspector' => '<fg=magenta>' . $gatewayOrigin . '/~inspector</>',
                 'Database' => '<fg=gray>' . $this->databaseSummary($workspace) . '</>',
             ],
         );
