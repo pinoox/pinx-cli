@@ -111,7 +111,7 @@ HELP);
             $rows[] = [
                 $app->package,
                 $app->defaultRoute(),
-                (string) ($app->port ?? '-'),
+                (string) $workspace->portForApp($app),
                 $changed !== [] ? implode(', ', $changed) : 'up to date',
             ];
         }
@@ -198,9 +198,7 @@ HELP);
             'PINOOX_PROJECT_REGISTRY_PATH' => 'platform/apps.config.php',
         ], $workspace->sharedEnv);
 
-        if ($app->port !== null && $app->port > 0) {
-            $desired['SERVER_PORT'] = (string) $app->port;
-        }
+        $desired['SERVER_PORT'] = (string) $workspace->portForApp($app);
 
         if (($desired['DB_CONNECTION'] ?? '') === 'devdb' && empty($desired['DEVDB_PATH'])) {
             $desired['DEVDB_PATH'] = $workspace->sharedDevDbPath();

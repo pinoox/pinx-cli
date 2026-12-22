@@ -619,18 +619,18 @@ HELP);
             ];
         }
 
-        $portText = $app->vitePort !== null ? ':' . $app->vitePort : 'auto';
+        $portText = $app->vitePort !== null ? ' :' . $app->vitePort : '';
         $themeText = $app->theme !== null && $app->theme !== '' ? ' (' . $app->theme . ')' : '';
         $dot = $this->sepDot();
 
         if ($hasNodeModules) {
             $icon = $this->okIcon();
-            $plain = sprintf('vite %s%s %s', $portText, $themeText, $icon);
+            $plain = sprintf('vite%s%s %s', $portText, $themeText, $icon);
 
             return [
                 'plain' => $plain,
                 'formatted' => sprintf(
-                    '<fg=magenta>vite %s</><fg=gray>%s</> <fg=green>%s</>',
+                    '<fg=magenta>vite%s</><fg=gray>%s</> <fg=green>%s</>',
                     $portText,
                     $themeText,
                     $icon,
@@ -639,12 +639,12 @@ HELP);
         }
 
         if ($willInstall) {
-            $plain = sprintf('vite %s%s %s installing', $portText, $themeText, $dot);
+            $plain = sprintf('vite%s%s %s will install', $portText, $themeText, $dot);
 
             return [
                 'plain' => $plain,
                 'formatted' => sprintf(
-                    '<fg=magenta>vite %s</><fg=gray>%s</> <fg=cyan>%s will install</>',
+                    '<fg=magenta>vite%s</><fg=gray>%s</> <fg=cyan>%s will install</>',
                     $portText,
                     $themeText,
                     $dot,
@@ -652,12 +652,12 @@ HELP);
             ];
         }
 
-        $plain = sprintf('vite %s%s %s missing node_modules', $portText, $themeText, $dot);
+        $plain = sprintf('vite%s%s %s missing node_modules', $portText, $themeText, $dot);
 
         return [
             'plain' => $plain,
             'formatted' => sprintf(
-                '<fg=magenta>vite %s</><fg=gray>%s</> <fg=yellow>%s missing node_modules</>',
+                '<fg=magenta>vite%s</><fg=gray>%s</> <fg=yellow>%s missing node_modules</>',
                 $portText,
                 $themeText,
                 $dot,

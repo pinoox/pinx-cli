@@ -206,6 +206,37 @@ PHP);
     ws_assert(is_string($betaAppsCfg) && str_contains($betaAppsCfg, "'com_alpha'"), 'com_beta should link sibling com_alpha');
     $betaRouterCfg = file_get_contents($tmp . '/com_beta/platform/app-router.config.php');
     ws_assert(is_string($betaRouterCfg) && str_contains($betaRouterCfg, "'/alpha' => 'com_alpha'"), 'com_beta router should expose sibling /alpha route');
+
+    // Minimal zero-boilerplate pinx.workspace.json: only "root" specified; everything else auto-detected
+    file_put_contents($tmp . '/pinx.workspace.json', json_encode([
+        'root' => 'com_gamma',
+    ], JSON_PRETTY_PRINT));
+
+    $wsMinimal = WorkspaceContext::fromDirectory($tmp);
+    ws_assert($wsMinimal !== null && $wsMinimal->hasManifest === true, 'Minimal manifest should load');
+    ws_assert(count($wsMinimal->apps) === 3, 'Minimal manifest should auto-discover all 3 sibling apps');
+    ws_assert($wsMinimal->apps['com_gamma']->defaultRoute() === '/', 'Root app should mount at /');
+    ws_assert($wsMinimal->apps['com_alpha']->defaultRoute() === '/alpha', 'Alpha route should auto-resolve to /alpha');
+    ws_assert($wsMinimal->apps['com_beta']->defaultRoute() === '/beta', 'Beta route should auto-resolve to /beta');
+    ws_assert($wsMinimal->port === 8000, 'Default gateway port should be 8000');
+    ws_assert($wsMinimal->portForApp($wsMinimal->apps['com_gamma']) === 8001, 'Root app should auto-get port 8001');
+    ws_assert($wsMinimal->portForApp($wsMinimal->apps['com_alpha']) === 8002, 'Alpha should auto-get port 8002');
+    ws_assert($wsMinimal->portForApp($wsMinimal->apps['com_beta']) === 8003, 'Beta should auto-get port 8003');
+    ws_assert(($wsMinimal->sharedEnv['DB_CONNECTION'] ?? null) === 'devdb', 'Default shared_env should use devdb');
+
+    // Shorthand apps override + exclude
+    file_put_contents($tmp . '/pinx.workspace.json', json_encode([
+        'apps' => [
+            'com_gamma' => '/',
+            'com_alpha' => '/auth',
+        ],
+        'exclude' => ['com_beta'],
+    ], JSON_PRETTY_PRINT));
+
+    $wsShort = WorkspaceContext::fromDirectory($tmp);
+    ws_assert($wsShort !== null && count($wsShort->apps) === 2, 'Excluded app should be omitted');
+    ws_assert($wsShort->apps['com_gamma']->defaultRoute() === '/', 'Shorthand string route / should apply');
+    ws_assert($wsShort->apps['com_alpha']->defaultRoute() === '/auth', 'Shorthand string route /auth should apply');
 } finally {
     ws_rmdir($tmp);
 }

@@ -96,8 +96,8 @@ HELP);
 
             $rows[] = [
                 $app->package,
-                $app->route ?? '-',
-                $app->port !== null ? (string) $app->port : '-',
+                $app->defaultRoute(),
+                (string) $workspace->portForApp($app),
                 $app->version,
                 $frontend,
                 $deps !== [] ? implode(', ', $deps) : '-',

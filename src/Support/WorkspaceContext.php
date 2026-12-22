@@ -79,15 +79,15 @@ final class WorkspaceContext
         $manifestFile = $dir . '/pinx.workspace.json';
         if (is_file($manifestFile)) {
             $manifest = self::readWorkspaceManifest($manifestFile);
-            $apps = self::loadFromWorkspaceManifest($dir, $manifest);
-            $platform = self::detectPlatformAt($dir);
-
             $devMode = strtolower(trim((string) ($manifest['mode'] ?? self::DEV_MODE_GATEWAY)));
             if (!in_array($devMode, [self::DEV_MODE_GATEWAY, self::DEV_MODE_PORTS], true)) {
                 $devMode = self::DEV_MODE_GATEWAY;
             }
 
-            $sharedEnv = [];
+            $sharedEnv = [
+                'APP_ENV' => 'development',
+                'DB_CONNECTION' => 'devdb',
+            ];
             if (isset($manifest['shared_env']) && is_array($manifest['shared_env'])) {
                 foreach ($manifest['shared_env'] as $k => $v) {
                     if (is_string($k) && trim($k) !== '' && (is_string($v) || is_numeric($v) || is_bool($v))) {
@@ -95,6 +95,12 @@ final class WorkspaceContext
                     }
                 }
             }
+
+            $gatewayPort = is_numeric($manifest['port'] ?? null) && (int) $manifest['port'] > 0
+                ? (int) $manifest['port']
+                : 8000;
+            $apps = self::loadFromWorkspaceManifest($dir, $manifest);
+            $platform = self::detectPlatformAt($dir);
 
             return new self(
                 root: $dir,
@@ -108,9 +114,7 @@ final class WorkspaceContext
                 host: is_string($manifest['host'] ?? null) && trim($manifest['host']) !== ''
                     ? trim($manifest['host'])
                     : '127.0.0.1',
-                port: is_numeric($manifest['port'] ?? null) && (int) $manifest['port'] > 0
-                    ? (int) $manifest['port']
-                    : 8000,
+                port: $gatewayPort,
                 domain: is_string($manifest['domain'] ?? null) && trim($manifest['domain']) !== ''
                     ? trim($manifest['domain'])
                     : null,
@@ -176,6 +180,8 @@ final class WorkspaceContext
 
     /**
      * Resolve effective standalone port for an app in `--mode=ports`.
+     * Uses explicit `port` when configured; otherwise assigns a deterministic
+     * collision-free port starting at `gateway_port + 1` (root `/` app first).
      */
     public function portForApp(WorkspaceApp $app, int $index = 0): int
     {
@@ -183,7 +189,54 @@ final class WorkspaceContext
             return $app->port;
         }
 
-        return $this->port + 1 + $index;
+        $resolved = $this->resolvedPortMap();
+
+        return $resolved[$app->package] ?? ($this->port + 1 + $index);
+    }
+
+    /**
+     * Deterministic port map for all apps in the workspace.
+     *
+     * @return array<string, int>
+     */
+    public function resolvedPortMap(): array
+    {
+        $used = [$this->port => true];
+        $ports = [];
+
+        foreach ($this->apps as $pkg => $app) {
+            if ($app->port !== null && $app->port > 0) {
+                $ports[$pkg] = $app->port;
+                $used[$app->port] = true;
+            }
+        }
+
+        // Order unpinned apps deterministically: root '/' app first, then alphabetical
+        $unpinned = [];
+        foreach ($this->apps as $pkg => $app) {
+            if (!isset($ports[$pkg])) {
+                $unpinned[] = $app;
+            }
+        }
+
+        usort($unpinned, static function (WorkspaceApp $a, WorkspaceApp $b): int {
+            $aRoot = $a->defaultRoute() === '/' ? 0 : 1;
+            $bRoot = $b->defaultRoute() === '/' ? 0 : 1;
+
+            return $aRoot <=> $bRoot ?: strcmp($a->package, $b->package);
+        });
+
+        $next = $this->port + 1;
+        foreach ($unpinned as $app) {
+            while (isset($used[$next])) {
+                $next++;
+            }
+            $ports[$app->package] = $next;
+            $used[$next] = true;
+            $next++;
+        }
+
+        return $ports;
     }
 
     /**
@@ -606,52 +659,156 @@ PHP;
     private static function loadFromWorkspaceManifest(string $root, array $decoded): array
     {
         $entries = $decoded['apps'] ?? $decoded['packages'] ?? null;
-        if (!is_array($entries) || $entries === []) {
-            return is_dir($root . '/apps')
-                ? self::scanAppsDirectory($root . '/apps')
-                : self::scanAppsDirectory($root);
+        $isExplicitList = is_array($entries) && $entries !== [] && array_is_list($entries);
+        $shouldDiscover = array_key_exists('discover', $decoded)
+            ? (bool) $decoded['discover']
+            : !$isExplicitList;
+
+        $excluded = [];
+        if (isset($decoded['exclude']) && is_array($decoded['exclude'])) {
+            foreach ($decoded['exclude'] as $item) {
+                if (is_string($item) && trim($item) !== '') {
+                    $excluded[trim($item)] = true;
+                }
+            }
         }
 
-        $apps = [];
+        /** @var array<string, array{dir: string, overrides: array<string, mixed>}> $resolved */
+        $resolved = [];
 
-        if (array_is_list($entries)) {
-            foreach ($entries as $entry) {
-                if (!is_string($entry) || trim($entry) === '') {
+        // 1. Auto-discover sibling apps (or platform apps/) unless disabled
+        if ($shouldDiscover) {
+            $scanBase = is_dir($root . '/apps') ? $root . '/apps' : $root;
+            foreach (self::scanAppsDirectory($scanBase) as $pkg => $discoveredApp) {
+                $dirName = basename($discoveredApp->path);
+                if (isset($excluded[$pkg]) || isset($excluded[$dirName])) {
                     continue;
                 }
 
-                $pattern = $root . '/' . ltrim(str_replace('\\', '/', trim($entry)), '/');
-                $matched = strpbrk($pattern, '*?[') !== false ? (glob($pattern, GLOB_ONLYDIR) ?: []) : [$pattern];
+                $resolved[$pkg] = [
+                    'dir' => $discoveredApp->path,
+                    'overrides' => [],
+                ];
+            }
+        }
 
-                foreach ($matched as $appDir) {
-                    $app = self::loadApp($appDir);
-                    if ($app !== null) {
-                        $apps[$app->package] = $app;
+        // 2. Apply explicit `apps` list or associative overrides
+        if (is_array($entries) && $entries !== []) {
+            if (array_is_list($entries)) {
+                foreach ($entries as $entry) {
+                    if (!is_string($entry) || trim($entry) === '') {
+                        continue;
+                    }
+
+                    $pattern = $root . '/' . ltrim(str_replace('\\', '/', trim($entry)), '/');
+                    $matched = strpbrk($pattern, '*?[') !== false ? (glob($pattern, GLOB_ONLYDIR) ?: []) : [$pattern];
+
+                    foreach ($matched as $appDir) {
+                        $probe = self::loadApp($appDir);
+                        if ($probe !== null && !isset($excluded[$probe->package]) && !isset($excluded[basename($probe->path)])) {
+                            $resolved[$probe->package] = [
+                                'dir' => $probe->path,
+                                'overrides' => $resolved[$probe->package]['overrides'] ?? [],
+                            ];
+                        }
+                    }
+                }
+            } else {
+                foreach ($entries as $key => $meta) {
+                    if (!is_string($key) || trim($key) === '') {
+                        continue;
+                    }
+
+                    $key = trim($key);
+                    $overrides = [];
+                    $relPath = null;
+
+                    if (is_string($meta)) {
+                        $val = trim($meta);
+                        if (str_starts_with($val, '/')) {
+                            // Shorthand: "com_pinoox_hub": "/"
+                            $overrides['route'] = $val;
+                        } elseif ($val !== '') {
+                            // Shorthand path: "com_pinoox_ext": "../external_app"
+                            $relPath = $val;
+                        }
+                    } elseif (is_array($meta)) {
+                        $overrides = $meta;
+                        if (is_string($meta['path'] ?? null) && trim($meta['path']) !== '') {
+                            $relPath = trim($meta['path']);
+                        }
+                    }
+
+                    if ($relPath !== null) {
+                        $appDir = self::resolveEntryPath($root, $relPath);
+                    } elseif (isset($resolved[$key])) {
+                        $appDir = $resolved[$key]['dir'];
+                    } else {
+                        $appDir = self::resolveEntryPath($root, $key);
+                    }
+
+                    $probe = self::loadApp($appDir, $overrides);
+                    if ($probe !== null) {
+                        $pkg = $probe->package;
+                        $resolved[$pkg] = [
+                            'dir' => $probe->path,
+                            'overrides' => array_merge($resolved[$pkg]['overrides'] ?? [], $overrides),
+                        ];
                     }
                 }
             }
-        } else {
-            foreach ($entries as $key => $meta) {
-                if (!is_string($key) || trim($key) === '') {
+        }
+
+        // 3. Apply top-level `"root": "com_pinoox_hub"` shortcut (mounts app at "/")
+        $rootApp = is_string($decoded['root'] ?? null) ? trim($decoded['root']) : '';
+        if ($rootApp !== '' && isset($resolved[$rootApp]) && !isset($resolved[$rootApp]['overrides']['route'])) {
+            $resolved[$rootApp]['overrides']['route'] = '/';
+        }
+
+        // 4. Apply top-level `"routes"` map (supports both "/route": "pkg" and "pkg": "/route")
+        if (isset($decoded['routes']) && is_array($decoded['routes'])) {
+            foreach ($decoded['routes'] as $k => $v) {
+                if (!is_string($k) || !is_string($v)) {
+                    continue;
+                }
+                $k = trim($k);
+                $v = trim($v);
+                if ($k === '' || $v === '') {
                     continue;
                 }
 
-                $relPath = is_string($meta)
-                    ? trim($meta)
-                    : (is_array($meta) && is_string($meta['path'] ?? null) ? trim($meta['path']) : trim($key));
-                $appDir = $root . '/' . ltrim(str_replace('\\', '/', $relPath), '/');
-
-                $overrides = is_array($meta) ? $meta : [];
-                $app = self::loadApp($appDir, $overrides);
-                if ($app !== null) {
-                    $apps[$app->package] = $app;
+                if (str_starts_with($k, '/') && isset($resolved[$v])) {
+                    $resolved[$v]['overrides']['route'] = $k;
+                } elseif (str_starts_with($v, '/') && isset($resolved[$k])) {
+                    $resolved[$k]['overrides']['route'] = $v;
                 }
+            }
+        }
+
+        $apps = [];
+        foreach ($resolved as $pkg => $item) {
+            $app = self::loadApp($item['dir'], $item['overrides']);
+            if ($app !== null) {
+                $apps[$app->package] = $app;
             }
         }
 
         ksort($apps);
 
         return $apps;
+    }
+
+    private static function resolveEntryPath(string $root, string $path): string
+    {
+        $normalized = str_replace('\\', '/', trim($path));
+        if (preg_match('/^[A-Za-z]:\//', $normalized) === 1 || str_starts_with($normalized, '/')) {
+            return ProjectRoot::normalize($normalized);
+        }
+
+        $joined = $root . '/' . ltrim($normalized, '/');
+        $real = realpath($joined);
+
+        return ProjectRoot::normalize($real !== false ? $real : $joined);
     }
 
     /**
